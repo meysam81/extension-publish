@@ -36,6 +36,27 @@ jobs:
 
 Pin the commit, with the version in the comment: Renovate bumps both.
 
+The caller's build artifact must outlive the approval wait: keep its retention
+at least as long as a release may wait for approval.
+
+### Check the wiring on pull requests
+
+A dry run packages the build and touches no store, release or environment:
+
+```yaml
+jobs:
+  publish-check:
+    if: github.event_name == 'pull_request'
+    needs: [build]
+    uses: meysam81/extension-publish/.github/workflows/publish.yml@<sha> # <version>
+    permissions:
+      contents: write
+    with:
+      artifact: ${{ needs.build.outputs.artifact-name }}
+      name: my-extension
+      dry-run: true
+```
+
 ### Inputs
 
 | Input                 | Default            | What it does                                                                        |
@@ -48,9 +69,9 @@ Pin the commit, with the version in the comment: Renovate bumps both.
 | `environment`         | `chrome-web-store` | Environment of the Chrome job; give it a required reviewer. Empty runs without one  |
 | `submit`              | `true`             | Submit for review after the upload; `false` leaves a draft                          |
 | `edge-product-id`     | `""`               | Edge Add-ons product id; empty skips Edge                                           |
-| `edge-environment`    | `edge-add-ons`     | Environment of the Edge job                                                         |
+| `edge-environment`    | `edge-add-ons`     | Environment of the Edge job; give it a required reviewer. Empty runs without one    |
 | `edge-notes`          | `""`               | Notes for Edge certification; empty names the tag                                   |
-| `dry-run`             | `false`            | Package only: no release assets, no store calls                                     |
+| `dry-run`             | `false`            | Package only: no release assets, no store calls, no environment                     |
 
 ### Secrets
 
@@ -61,9 +82,9 @@ Pass each one by name. A secret that lives only in an environment still
 arrives: the job names the environment, and GitHub hands it that
 environment's value.
 
-Create the environment, with its reviewer and a branch rule for `main`, before
-the first release: a workflow that names a missing environment creates it
-unprotected. The packages are attached to the GitHub release in the same
+Create the environments (`chrome-web-store`, and `edge-add-ons` when Edge is
+on), each with its reviewer and a branch rule for `main`, before the first
+release: a workflow that names a missing environment creates it unprotected. The packages are attached to the GitHub release in the same
 approved job, so a release nobody approves gets no packages.
 
 The workflow's output `package` names the file the Chrome Web Store job
@@ -73,7 +94,7 @@ uploads (`name.crx` when signed, else `name.zip`).
 
 With `CHROME_SIGNING_PRIVATE_KEY` set, the Chrome job installs
 [crxpack](https://github.com/meysam81/crxpack) after verifying its release
-(cosign, keyless, pinned signer identity, then sha256) and uploads a signed CRX.
+(cosign, keyless, pinned signer identity, a pinned hash of its checksums, then sha256) and uploads a signed CRX.
 Without it, the Chrome Web Store gets the zip.
 
 ## One-time store setup
