@@ -37,6 +37,10 @@ class Handler(BaseHTTPRequestHandler):
                 "method": self.command,
                 "path": self.path,
                 "auth": self.headers.get("Authorization", ""),
+                "content_type": self.headers.get("Content-Type", ""),
+                "upload_protocol": self.headers.get("X-Goog-Upload-Protocol", ""),
+                "upload_file_name": self.headers.get("X-Goog-Upload-File-Name", ""),
+                "client_id": self.headers.get("X-ClientID", ""),
                 "bytes": len(body),
                 "body": body.decode(errors="replace")[:500],
             }
@@ -50,19 +54,28 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, {"token_type": "Bearer"})
             return self.reply(200, {"access_token": "tok"})
         if request == ("POST", "/upload/v2" + ITEM + ":upload"):
+            # A CRX the store is not told is a CRX is rejected, as the real one does.
+            if body.startswith(b"Cr24") and self.headers.get("X-Goog-Upload-Protocol") != "raw":
+                return self.reply(400, {"error": "CRX sent without X-Goog-Upload-Protocol: raw"})
             state = {"upload_async": "IN_PROGRESS", "upload_fail": "FAILED"}
             return self.reply(200, {"uploadState": state.get(scenario, "SUCCEEDED"), "crxVersion": "1.2.3"})
         if request == ("GET", "/v2" + ITEM + ":fetchStatus"):
             return self.reply(200, {"lastAsyncUploadState": "SUCCEEDED"})
         if request == ("POST", "/v2" + ITEM + ":publish"):
+            if scenario == "publish_rejected":
+                return self.reply(200, {"state": "REJECTED"})
+            if scenario == "publish_warnings":
+                return self.reply(200, {"state": "PENDING_REVIEW", "warningInfo": ["listing is incomplete"]})
             return self.reply(200, {"state": "PENDING_REVIEW"})
         if request == ("POST", EDGE + "/submissions/draft/package"):
+            if scenario == "edge_http_error":
+                return self.reply(400, {"errorCode": "InvalidPackage", "message": "manifest is broken"})
             return self.reply(202, location=EDGE + "/submissions/draft/package/operations/op1")
         if request == ("POST", EDGE + "/submissions"):
             return self.reply(202, location=EDGE + "/submissions/operations/op2")
         if self.command == "GET" and self.path.startswith(EDGE) and "/operations/" in self.path:
             if scenario == "edge_fail":
-                return self.reply(200, {"status": "Failed", "message": "bad package", "errors": []})
+                return self.reply(200, {"status": "Failed", "errorCode": "BadPackage", "message": "bad package", "errors": []})
             return self.reply(200, {"status": "Succeeded"})
         return self.reply(404, {"error": "no route for " + self.command + " " + self.path})
 

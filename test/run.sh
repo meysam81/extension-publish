@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tests for scripts/: the store clients against test/stub_server.py, and
 # package.sh with real zip and crxpack. Needs curl, jq, python3, zip, unzip,
-# openssl, and crxpack on PATH (scripts/install-crxpack.sh installs it).
+# openssl, cosign (one test) and crxpack on PATH (scripts/install-crxpack.sh installs it).
 #
 # Usage: test/run.sh
 #
@@ -120,6 +120,49 @@ test_cws_url_encodes_the_credentials() {
   sent /token '.body | contains("client_secret=s%2Be%26c%3Dr%2Ft")'
 }
 
+test_cws_crx_upload_sends_the_crx_headers() {
+  printf 'Cr24 fake crx' >"$work/ext.crx"
+  ok "$cws" "$work/ext.crx"
+  sent "/upload/v2$item:upload" '.upload_protocol == "raw" and .upload_file_name == "ext.crx"'
+}
+
+test_cws_zip_upload_sends_no_crx_headers() {
+  ok "$cws" "$pkg"
+  sent "/upload/v2$item:upload" '.upload_protocol == "" and .upload_file_name == ""'
+}
+
+test_cws_upload_is_an_octet_stream() {
+  ok "$cws" "$pkg"
+  sent "/upload/v2$item:upload" '.content_type == "application/octet-stream"'
+}
+
+test_cws_fails_on_a_rejected_publish() {
+  export PUBLISH=true
+  scenario publish_rejected
+  fails "$cws" "$pkg"
+  says "REJECTED"
+}
+
+test_cws_prints_publish_warnings() {
+  export PUBLISH=true
+  scenario publish_warnings
+  ok "$cws" "$pkg"
+  says "::warning::"
+  says "listing is incomplete"
+  says "Submitted for review, state: PENDING_REVIEW"
+}
+
+test_cws_network_failure_does_not_print_the_token_reply() {
+  export CWS_API=http://127.0.0.1:1
+  fails "$cws" "$pkg"
+  says "Upload failed"
+  if grep -q access_token "$work/last"; then
+    cat "$work/last"
+    echo "printed the OAuth reply"
+    exit 1
+  fi
+}
+
 test_cws_needs_every_variable() {
   unset CHROME_PUBLISHER_ID
   fails "$cws" "$pkg"
@@ -164,7 +207,21 @@ test_edge_fails_on_a_failed_operation() {
   fails "$edge" "$pkg"
   says "Upload ended in state Failed"
   says "bad package"
+  says "BadPackage"
   seen 0 POST "$product/submissions"
+}
+
+test_edge_upload_sends_the_client_id_and_a_zip() {
+  ok "$edge" "$pkg"
+  sent "$product/submissions/draft/package" '.client_id == "edge-id" and .content_type == "application/zip"'
+}
+
+test_edge_fails_on_an_http_error() {
+  scenario edge_http_error
+  fails "$edge" "$pkg"
+  says "Upload failed"
+  says "InvalidPackage"
+  says "manifest is broken"
 }
 
 # --- package.sh ----------------------------------------------------------------
@@ -217,6 +274,20 @@ test_package_needs_a_manifest() {
   mkdir -p "$work/empty"
   fails "$package" "$work/empty" "$work/out/ext"
   says "manifest.json not found"
+}
+
+# --- install-crxpack.sh ------------------------------------------------------
+
+# The real script, with only its pinned hash changed: it must refuse a
+# checksums.txt that is not the one pinned. Needs the network and cosign.
+test_install_crxpack_rejects_an_unpinned_checksums_file() {
+  command -v cosign >/dev/null || { echo "cosign is not on PATH"; exit 1; }
+  sed 's/^CRXPACK_CHECKSUMS_SHA256=.*/CRXPACK_CHECKSUMS_SHA256=0000000000000000000000000000000000000000000000000000000000000000/' \
+    "$root/scripts/install-crxpack.sh" >"$work/install.sh"
+  chmod +x "$work/install.sh"
+  fails "$work/install.sh" "$work/bin"
+  says "does not match the pinned hash"
+  [ ! -e "$work/bin/crxpack" ] || { echo "installed anyway"; exit 1; }
 }
 
 # --- runner ------------------------------------------------------------------
