@@ -53,7 +53,7 @@ on:
         type: string
         default: ""
       environment:
-        description: Environment the Chrome Web Store job runs in (give it required reviewers); empty runs without one
+        description: Environment the Chrome Web Store job runs in (give it required reviewers); empty runs without one, and dry-run runs without one
         required: false
         type: string
         default: chrome-web-store
@@ -68,7 +68,7 @@ on:
         type: string
         default: ""
       edge-environment:
-        description: Environment the Edge Add-ons job runs in; empty runs without one
+        description: Environment the Edge Add-ons job runs in; empty runs without one, and dry-run runs without one
         required: false
         type: string
         default: edge-add-ons
@@ -78,7 +78,7 @@ on:
         type: string
         default: ""
       dry-run:
-        description: Package only, with no release assets and no store calls (tests the wiring)
+        description: Package only, with no release assets, no store calls and no environment (tests the wiring)
         required: false
         type: boolean
         default: false
@@ -94,7 +94,7 @@ on:
       GOOGLE_REFRESH_TOKEN:
         required: false
       CHROME_SIGNING_PRIVATE_KEY:
-        description: PEM of the extension's RSA key; when set the Chrome Web Store gets a signed .crx
+        description: PEM of the RSA key registered for the item under Verified CRX Uploads; when set the Chrome Web Store gets a signed .crx, which the store checks only for opted-in items
         required: false
       EDGE_CLIENT_ID:
         required: false
@@ -108,7 +108,7 @@ jobs:
     name: chrome web store
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    environment: ${{ inputs.environment }}
+    environment: ${{ !inputs.dry-run && inputs.environment || '' }}
     permissions:
       contents: write # gh release upload
     outputs:
@@ -183,7 +183,7 @@ jobs:
     if: inputs.edge-product-id != ''
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    environment: ${{ inputs.edge-environment }}
+    environment: ${{ !inputs.dry-run && inputs.edge-environment || '' }}
     permissions:
       contents: read
     steps:
