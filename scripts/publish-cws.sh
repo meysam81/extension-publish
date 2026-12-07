@@ -35,6 +35,7 @@ trap 'rm -f "$body"' EXIT
 call() {
   local what=$1
   shift
+  : >"$body"
   if ! curl -sS --fail-with-body -o "$body" "$@"; then
     echo "::error::$what failed: $(cat "$body")" >&2
     exit 1
@@ -56,13 +57,19 @@ if [ -n "${GITHUB_ACTIONS:-}" ]; then
 fi
 auth=(-H "Authorization: Bearer $token")
 
-upload=$(call "Upload" "${auth[@]}" -X POST \
+# A CRX needs these headers, or the store treats it as a ZIP and rejects it
+# (Verified CRX Uploads).
+crx=()
+case $pkg in
+  *.crx) crx=(-H "X-Goog-Upload-Protocol: raw" -H "X-Goog-Upload-File-Name: $(basename "$pkg")") ;;
+esac
+upload=$(call "Upload" "${auth[@]}" "${crx[@]}" -X POST \
   -H "Content-Type: application/octet-stream" \
   --data-binary "@$pkg" "$api/upload/v2/$item:upload")
 state=$(jq -r .uploadState <<<"$upload")
 # Large packages finish asynchronously: poll for up to five minutes.
 for _ in $(seq 30); do
-  [ "$state" = IN_PROGRESS ] || break
+  case $state in IN_PROGRESS | UPLOAD_IN_PROGRESS) ;; *) break ;; esac
   sleep "$poll"
   state=$(call "Upload status" "${auth[@]}" "$api/v2/$item:fetchStatus" |
     jq -r .lastAsyncUploadState)
@@ -79,4 +86,16 @@ if [ "${PUBLISH:-false}" != true ]; then
 fi
 publish=$(call "Publish" "${auth[@]}" -X POST \
   -H "Content-Type: application/json" -d '{}' "$api/v2/$item:publish")
-echo "Submitted for review, state: $(jq -r .state <<<"$publish")"
+state=$(jq -r '.state // "none"' <<<"$publish")
+case $state in
+  PENDING_REVIEW | STAGED | PUBLISHED | PUBLISHED_TO_TESTERS) ;;
+  *)
+    echo "::error::Chrome Web Store publish ended in state $state: $(jq -c . <<<"$publish")" >&2
+    exit 1
+    ;;
+esac
+warnings=$(jq -c '.warningInfo // empty | select(length > 0)' <<<"$publish")
+if [ -n "$warnings" ]; then
+  echo "::warning::Chrome Web Store warnings: $warnings"
+fi
+echo "Submitted for review, state: $state"
