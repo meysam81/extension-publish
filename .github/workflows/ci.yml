@@ -60,15 +60,23 @@ jobs:
         run: test/run.sh
 
   # The reusable workflow itself, end to end short of the stores: a fixture
-  # build goes through both jobs in dry-run, with no environment (the path a
-  # repository without environments takes), signed with a throwaway key (the
-  # TEST_SIGNING_KEY secret) so the cosign-verified crxpack install runs too.
-  # A fork's PR gets no secret, so it checks the zip path instead.
+  # build goes through both jobs in dry-run, which enters no environment even
+  # though the defaults name one, and attaches nothing though a tag is given.
+  # It is signed with a throwaway key (the TEST_SIGNING_KEY secret) so the
+  # cosign-verified crxpack install runs too. A fork's PR gets no secret, so it
+  # checks the zip path instead.
   fixture:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
+    # The name is an output, so re-running only failed jobs finds the artifact
+    # the first attempt uploaded.
+    outputs:
+      artifact: ${{ steps.name.outputs.artifact }}
     steps:
+      - id: name
+        name: Name the artifact
+        run: echo "artifact=fixture-dist-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
       - name: Build a fixture extension
         run: |
           mkdir -p dist/.well-known
@@ -77,7 +85,7 @@ jobs:
       - name: Upload it
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: fixture-dist-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ${{ steps.name.outputs.artifact }}
           path: dist/
           include-hidden-files: true
           if-no-files-found: error
@@ -89,11 +97,11 @@ jobs:
       contents: write
     uses: ./.github/workflows/publish.yml # zizmor: ignore[self-repository] tests this commit's workflow, as a caller would pin it
     with:
-      artifact: fixture-dist-${{ github.run_id }}-${{ github.run_attempt }}
+      artifact: ${{ needs.fixture.outputs.artifact }}
       name: fixture
-      environment: ""
+      # No such release: attaching to it would fail, so this proves dry-run skips it.
+      tag: v0.0.0-self-test
       edge-product-id: fixture
-      edge-environment: ""
       dry-run: true
     secrets:
       CHROME_SIGNING_PRIVATE_KEY: ${{ secrets.TEST_SIGNING_KEY }}
