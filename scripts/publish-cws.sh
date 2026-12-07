@@ -43,9 +43,9 @@ call() {
 }
 
 token=$(call "OAuth token refresh" "$token_url" \
-  -d client_id="$GOOGLE_CLIENT_ID" \
-  -d client_secret="$GOOGLE_CLIENT_SECRET" \
-  -d refresh_token="$GOOGLE_REFRESH_TOKEN" \
+  --data-urlencode client_id="$GOOGLE_CLIENT_ID" \
+  --data-urlencode client_secret="$GOOGLE_CLIENT_SECRET" \
+  --data-urlencode refresh_token="$GOOGLE_REFRESH_TOKEN" \
   -d grant_type=refresh_token | jq -r '.access_token // empty')
 if [ -z "$token" ]; then
   echo "::error::OAuth token refresh returned no access_token" >&2

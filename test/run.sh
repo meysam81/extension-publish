@@ -114,6 +114,12 @@ test_cws_masks_the_token_in_actions() {
   says "::add-mask::tok"
 }
 
+test_cws_url_encodes_the_credentials() {
+  export GOOGLE_CLIENT_SECRET='s+e&c=r/t'
+  ok "$cws" "$pkg"
+  sent /token '.body | contains("client_secret=s%2Be%26c%3Dr%2Ft")'
+}
+
 test_cws_needs_every_variable() {
   unset CHROME_PUBLISHER_ID
   fails "$cws" "$pkg"
