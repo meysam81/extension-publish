@@ -36,6 +36,7 @@ trap 'rm -f "$body" "$headers"' EXIT
 call() {
   local what=$1
   shift
+  : >"$body"
   if ! curl -sS --fail-with-body -D "$headers" -o "$body" "${auth[@]}" "$@"; then
     echo "::error::$what failed: $(cat "$body")" >&2
     exit 1
@@ -66,7 +67,7 @@ wait_for() {
     sleep "$poll"
   done
   if [ "$status" != Succeeded ]; then
-    echo "::error::$what ended in state $status: $(jq -c '{message, errors}' "$body")" >&2
+    echo "::error::$what ended in state $status: $(jq -c '{errorCode, message, errors}' "$body")" >&2
     exit 1
   fi
 }
