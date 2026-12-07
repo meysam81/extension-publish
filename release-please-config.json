@@ -53,7 +53,7 @@
   "packages": {
     ".": {
       "include-component-in-tag": false,
-      "initial-version": "1.0.0",
+      "initial-version": "0.0.1",
       "release-type": "simple"
     }
   }
