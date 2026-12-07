@@ -1,0 +1,185 @@
+name: ci
+
+on:
+  pull_request:
+    branches:
+      - main
+    # edited: fixing the PR title re-runs the title check
+    types: [opened, synchronize, reopened, edited]
+  push:
+    branches:
+      - main
+
+# A new push to a PR replaces its running checks. On main a running workflow
+# finishes; a newer push replaces one still waiting, and release-please
+# catches up on the next run.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Deny by default; each job asks for what it needs.
+permissions: {}
+
+jobs:
+  shellcheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # shellcheck ships on the ubuntu runner image.
+      - name: shellcheck
+        run: shellcheck scripts/*.sh test/run.sh
+
+  # The scripts against a stub of the store APIs, and package.sh with the real
+  # crxpack: installing it here also proves the pinned release still verifies
+  # (a Renovate bump to a release signed by another identity fails this job).
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install cosign
+        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        with:
+          cosign-release: v3.1.4
+      - name: Install crxpack
+        run: |
+          scripts/install-crxpack.sh "$RUNNER_TEMP/crxpack"
+          echo "$RUNNER_TEMP/crxpack" >> "$GITHUB_PATH"
+      - name: Test
+        run: test/run.sh
+
+  # The reusable workflow itself, end to end short of the stores: a fixture
+  # build goes through both jobs in dry-run, with no environment (the path a
+  # repository without environments takes), signed with a throwaway key (the
+  # TEST_SIGNING_KEY secret) so the cosign-verified crxpack install runs too.
+  # A fork's PR gets no secret, so it checks the zip path instead.
+  fixture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Build a fixture extension
+        run: |
+          mkdir -p dist/.well-known
+          echo '{"manifest_version":3,"name":"fixture","version":"1.0.0"}' > dist/manifest.json
+          echo hidden > dist/.well-known/hidden
+      - name: Upload it
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fixture-dist-${{ github.run_id }}-${{ github.run_attempt }}
+          path: dist/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+
+  self-test:
+    needs: fixture
+    permissions:
+      contents: write
+    uses: ./.github/workflows/publish.yml # zizmor: ignore[self-repository] tests this commit's workflow, as a caller would pin it
+    with:
+      artifact: fixture-dist-${{ github.run_id }}-${{ github.run_attempt }}
+      name: fixture
+      environment: ""
+      edge-product-id: fixture
+      edge-environment: ""
+      dry-run: true
+    secrets:
+      CHROME_SIGNING_PRIVATE_KEY: ${{ secrets.TEST_SIGNING_KEY }}
+
+  self-test-package:
+    needs: self-test
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: The store would get the signed CRX
+        env:
+          GOT: ${{ needs.self-test.outputs.package }}
+          KEY: ${{ secrets.TEST_SIGNING_KEY }}
+        run: |
+          want=fixture.zip
+          if [ -n "$KEY" ]; then want=fixture.crx; fi
+          echo "package: $GOT, want $want"
+          [ "$GOT" = "$want" ]
+
+  # zizmor, the GitHub Actions security linter: unpinned or mislabelled pins,
+  # template injection, persisted credentials. The action runs zizmor from an
+  # image it pins by digest.
+  lint-workflows:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: zizmorcore/zizmor-action@a818f16177a5395fc11d3c73577caabaa7119391 # v0.9.1
+        with:
+          advanced-security: "false"
+      - name: actionlint
+        env:
+          # renovate: docker=rhysd/actionlint
+          ACTIONLINT_VERSION: 1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
+        run: docker run --rm -v "$PWD:/repo:ro" -w /repo "rhysd/actionlint:${ACTIONLINT_VERSION}" -color
+
+  pr-title:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    steps:
+      # release-please reads the squash commit: the PR title, or for a one-commit
+      # PR that commit's own message (commitlint checks it locally)
+      - name: Conventional PR title
+        uses: amannn/action-semantic-pull-request@48f256284bd46cdaab1048c3721360e808335d50 # v6.1.1
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+  # Every job's result in one status; release-please runs only after it passes.
+  required:
+    name: required checks
+    if: always()
+    needs: [shellcheck, test, fixture, self-test, self-test-package, lint-workflows, pr-title]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Every job passed or was skipped
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "results: $RESULTS"
+          case " $RESULTS " in
+            *" failure "* | *" cancelled "*) exit 1 ;;
+          esac
+
+  release-please:
+    if: ${{ !cancelled() && needs.required.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    needs: [required]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    steps:
+      - name: Release please
+        uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
