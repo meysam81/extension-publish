@@ -152,6 +152,18 @@ test_cws_prints_publish_warnings() {
   says "Submitted for review, state: PENDING_REVIEW"
 }
 
+test_cws_prints_no_warning_for_an_empty_list() {
+  export PUBLISH=true
+  scenario publish_no_warnings
+  ok "$cws" "$pkg"
+  says "Submitted for review, state: PENDING_REVIEW"
+  if grep -q '::warning::' "$work/last"; then
+    cat "$work/last"
+    echo "warned about an empty warnings list"
+    exit 1
+  fi
+}
+
 test_cws_network_failure_does_not_print_the_token_reply() {
   export CWS_API=http://127.0.0.1:1
   fails "$cws" "$pkg"

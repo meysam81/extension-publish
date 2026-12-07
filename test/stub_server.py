@@ -54,7 +54,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, {"token_type": "Bearer"})
             return self.reply(200, {"access_token": "tok"})
         if request == ("POST", "/upload/v2" + ITEM + ":upload"):
-            # A CRX the store is not told is a CRX is rejected, as the real one does.
+            # Enforces Chrome's documented CRX upload protocol: a CRX must come with
+            # X-Goog-Upload-Protocol: raw.
             if body.startswith(b"Cr24") and self.headers.get("X-Goog-Upload-Protocol") != "raw":
                 return self.reply(400, {"error": "CRX sent without X-Goog-Upload-Protocol: raw"})
             state = {"upload_async": "IN_PROGRESS", "upload_fail": "FAILED"}
@@ -65,7 +66,9 @@ class Handler(BaseHTTPRequestHandler):
             if scenario == "publish_rejected":
                 return self.reply(200, {"state": "REJECTED"})
             if scenario == "publish_warnings":
-                return self.reply(200, {"state": "PENDING_REVIEW", "warningInfo": ["listing is incomplete"]})
+                return self.reply(200, {"state": "PENDING_REVIEW", "warningInfo": {"warnings": [{"reason": "LISTING", "description": "listing is incomplete"}]}})
+            if scenario == "publish_no_warnings":
+                return self.reply(200, {"state": "PENDING_REVIEW", "warningInfo": {"warnings": []}})
             return self.reply(200, {"state": "PENDING_REVIEW"})
         if request == ("POST", EDGE + "/submissions/draft/package"):
             if scenario == "edge_http_error":

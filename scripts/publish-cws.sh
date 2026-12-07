@@ -94,7 +94,7 @@ case $state in
     exit 1
     ;;
 esac
-warnings=$(jq -c '.warningInfo // empty | select(length > 0)' <<<"$publish")
+warnings=$(jq -c '.warningInfo.warnings // [] | select(length > 0)' <<<"$publish")
 if [ -n "$warnings" ]; then
   echo "::warning::Chrome Web Store warnings: $warnings"
 fi
