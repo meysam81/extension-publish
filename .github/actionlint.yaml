@@ -1,0 +1,7 @@
+# actionlint 1.7.12 predates the job.workflow_* context (the reusable
+# workflow's own repository and commit), which GitHub documents and
+# publish.yml relies on. Drop this once actionlint knows it.
+paths:
+  .github/workflows/publish.yml:
+    ignore:
+      - 'property "workflow_(repository|sha)" is not defined'
